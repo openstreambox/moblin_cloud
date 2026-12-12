@@ -28,6 +28,7 @@ export function sharedPlaces(options: {
   let needed: string[] = [];
   let seen: View | null = null;
   let range: Days = {};
+  let newest = false;
 
   const draw = () => {
     if (!seen || !needed.every((key) => tiles.has(key))) {
@@ -40,6 +41,7 @@ export function sharedPlaces(options: {
         seen,
         needed.flatMap((key) => tiles.get(key)?.latest ?? []),
         range,
+        newest,
       ),
       pins: needed.flatMap((key) =>
         (tiles.get(key)?.places ?? []).map((entry, index): Pin => {
@@ -68,18 +70,28 @@ export function sharedPlaces(options: {
     });
   };
 
-  const ask = (view: View, zoom: number, tags: string[], days: Days, verified = false) => {
+  const ask = (
+    view: View,
+    zoom: number,
+    tags: string[],
+    days: Days,
+    verified = false,
+    updated = false,
+  ) => {
     seen = view;
     range = days;
+    newest = updated;
     const wanted = tilesIn(view, zoom);
-    needed = wanted.map(({ z, x, y }) => `${z}/${x}/${y}${tileSearch(tags, days, verified)}`);
+    needed = wanted.map(
+      ({ z, x, y }) => `${z}/${x}/${y}${tileSearch(tags, days, verified, updated)}`,
+    );
     for (const [index, tile] of wanted.entries()) {
       const key = needed[index];
       if (tiles.has(key) || asked.has(key)) {
         continue;
       }
       asked.add(key);
-      placeTile(tile, tags, days, verified)
+      placeTile(tile, tags, days, verified, updated)
         .then((answer) => {
           Object.assign(streamers, answer.streamers);
           tiles.set(key, {

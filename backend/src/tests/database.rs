@@ -468,6 +468,37 @@ fn places_get_no_spots() {
 }
 
 #[test]
+fn places_get_the_day_they_were_updated_in_the_order_they_were_added() {
+    let path = temporary_path("place-updated");
+    Connection::open(&path)
+        .unwrap()
+        .execute_batch(
+            "CREATE TABLE places (id TEXT PRIMARY KEY, page TEXT NOT NULL, latitude REAL NOT NULL, longitude REAL NOT NULL, name TEXT NOT NULL, date TEXT, text TEXT, links TEXT NOT NULL, cell INTEGER, picture TEXT, end_date TEXT, verified INTEGER NOT NULL DEFAULT 0, spots TEXT NOT NULL DEFAULT '[]');
+             INSERT INTO places (id, page, latitude, longitude, name, links) VALUES ('c', 'p', 0, 0, 'First', '[]'), ('a', 'p', 0, 0, 'Second', '[]'), ('b', 'q', 0, 0, 'Third', '[]');
+             DELETE FROM places WHERE id = 'a';",
+        )
+        .unwrap();
+    let before = now();
+    let updated = || -> Vec<(String, u64)> {
+        query_all(
+            &Database::open(Some(&path)).unwrap().lock(),
+            "SELECT id, updated_at FROM places ORDER BY rowid",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+            "read places",
+        )
+    };
+    let first = updated();
+    let after = now();
+    assert_eq!(first[0].0, "c");
+    assert_eq!(first[1].0, "b");
+    assert!((before..=after).contains(&first[1].1));
+    assert_eq!(first[0].1, first[1].1 - 2);
+    assert_eq!(updated(), first);
+    remove(&path);
+}
+
+#[test]
 fn places_and_their_tags_get_their_cells() {
     let path = temporary_path("place-cells");
     Connection::open(&path)

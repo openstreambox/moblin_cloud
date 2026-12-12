@@ -19,6 +19,8 @@ import {
   filterSearch,
   listedPlace,
   markedPlace,
+  recentlyUpdated,
+  pickedUpdated,
   pickedView,
   pickedWhen,
   placeMark,
@@ -71,6 +73,8 @@ const whenOf = () => pickedWhen(location.search);
 
 const verifiedOf = () => pickedVerified(location.search);
 
+const updatedOf = () => pickedUpdated(location.search);
+
 const markedOf = () => markedPlace(whereOf() !== null, location.hash.slice(1));
 
 const pinOf = (place: Place): Pin => ({ ...place, picture: placePicture(place) ?? undefined });
@@ -94,6 +98,7 @@ export default function Travels() {
   const [picked, setPicked] = createSignal<string[]>(tagsOf(), { equals: sameData });
   const [when, setWhen] = createSignal<When>(whenOf(), { equals: sameData });
   const [verified, setVerified] = createSignal(verifiedOf());
+  const [updated, setUpdated] = createSignal(updatedOf());
   const [used, setUsed] = createSignal<string[]>([]);
   const linkedSpot = markedOf()?.spot ?? null;
   const [focused, setFocused] = createSignal<{ spot: number; scroll: boolean } | null>(
@@ -173,6 +178,7 @@ export default function Travels() {
     const wanted = picked();
     return dated().filter((place) => wanted.every((tag) => place.tags.includes(tag)));
   });
+  const sorted = createMemo(() => (updated() ? recentlyUpdated(tagged()) : tagged()));
   const every = createMemo(() => usedTags(dated()));
   const plans = createMemo(() => (own()?.places ?? []).some((place) => planned(place, day)));
   const showable = createMemo(() => {
@@ -185,7 +191,7 @@ export default function Travels() {
       : { places: latest() ?? [], title: t("Show the listed places"), close: false };
   });
   const seen = createMemo(() => {
-    const places = tagged();
+    const places = sorted();
     const view = bounds();
     return view ? placesIn(view, places) : places;
   });
@@ -249,7 +255,7 @@ export default function Travels() {
     }
   };
 
-  const address = (search = filterSearch(tagsOf(), whenOf(), verifiedOf())) =>
+  const address = (search = filterSearch(tagsOf(), whenOf(), verifiedOf(), updatedOf())) =>
     location.pathname +
     viewSearch(search, rest ? { zoom: rest.zoom, ...rest.centre } : linked) +
     location.hash;
@@ -269,6 +275,7 @@ export default function Travels() {
     setPicked(tagsOf());
     setWhen(whenOf());
     setVerified(verifiedOf());
+    setUpdated(updatedOf());
     const spot = markedOf()?.spot ?? null;
     if (spot !== (focused()?.spot ?? null)) {
       setFocused(spot === null ? null : { spot, scroll: true });
@@ -279,11 +286,17 @@ export default function Travels() {
     }
   };
 
-  const filter = (wanted: string[], days: When = whenOf(), only = verifiedOf()) => {
+  const filter = (
+    wanted: string[],
+    days: When = whenOf(),
+    only = verifiedOf(),
+    newest = updatedOf(),
+  ) => {
     setPicked(wanted);
     setWhen(days);
     setVerified(only);
-    history.replaceState(null, "", address(filterSearch(wanted, days, only)));
+    setUpdated(newest);
+    history.replaceState(null, "", address(filterSearch(wanted, days, only, newest)));
     if (whereOf() === null) {
       ask();
     }
@@ -306,7 +319,9 @@ export default function Travels() {
       when={when()}
       planned={shared || plans()}
       verified={verified()}
+      updated={updated()}
       onVerified={(only) => filter(tagsOf(), whenOf(), only)}
+      onUpdated={(newest) => filter(tagsOf(), whenOf(), verifiedOf(), newest)}
       onTag={toggle}
       onWhen={(days) => filter(tagsOf(), days)}
       onVisit={visit}
@@ -375,7 +390,7 @@ export default function Travels() {
 
   const ask = () => {
     if (rest) {
-      shared.ask(rest.view, rest.zoom, tagsOf(), daysOf(whenOf(), day), verifiedOf());
+      shared.ask(rest.view, rest.zoom, tagsOf(), daysOf(whenOf(), day), verifiedOf(), updatedOf());
     }
   };
 
@@ -678,7 +693,7 @@ export default function Travels() {
               <Show when={current() && home()}>
                 {(found) => (
                   <a
-                    href={`${found().path}${viewSearch(filterSearch(picked(), when(), verified()), centred())}${placeMark(true, marked())}`}
+                    href={`${found().path}${viewSearch(filterSearch(picked(), when(), verified(), updated()), centred())}${placeMark(true, marked())}`}
                     class={linkClass}
                     onClick={go}
                   >
@@ -690,7 +705,7 @@ export default function Travels() {
             }
           >
             <a
-              href={`${asset(pages.travels)}${viewSearch(filterSearch(picked(), when(), verified()), centred())}${placeMark(false, current() && marked())}`}
+              href={`${asset(pages.travels)}${viewSearch(filterSearch(picked(), when(), verified(), updated()), centred())}${placeMark(false, current() && marked())}`}
               class={linkClass}
               onClick={go}
             >

@@ -12,6 +12,7 @@ use uuid::Uuid;
 
 use crate::clips::is_https;
 use crate::database::{Database, query_all};
+use crate::deliveries::now;
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Place {
@@ -73,6 +74,8 @@ struct Listed {
     #[serde(skip_serializing_if = "Option::is_none")]
     text: Option<String>,
     picture: Option<String>,
+    #[serde(rename = "updatedAt")]
+    updated_at: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -88,6 +91,8 @@ pub struct Pin {
     pub end_date: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub picture: Option<String>,
+    #[serde(rename = "updatedAt", skip_serializing_if = "Option::is_none")]
+    pub updated_at: Option<u64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -215,6 +220,7 @@ fn dated(row: &Row) -> rusqlite::Result<(i64, Pin)> {
             date: row.get(6)?,
             end_date: row.get(8)?,
             picture: row.get(5)?,
+            updated_at: row.get(9)?,
             ..pin(row)?
         },
     ))
@@ -412,6 +418,7 @@ fn pin(row: &Row) -> rusqlite::Result<Pin> {
         date: None,
         end_date: None,
         picture: None,
+        updated_at: None,
     })
 }
 
@@ -428,7 +435,7 @@ pub struct Tile {
     pub tags: Vec<TagCount>,
 }
 
-type Kept = HashMap<(u8, u32, u32, Vec<String>, Days, bool), (Instant, Arc<Tile>)>;
+type Kept = HashMap<(u8, u32, u32, Vec<String>, Days, bool, bool), (Instant, Arc<Tile>)>;
 
 fn set_tags(database: &Connection, id: &str, tags: &[String], cell: i64) -> rusqlite::Result<()> {
     database.execute("DELETE FROM place_tags WHERE place = ?1", [id])?;
@@ -458,12 +465,11 @@ impl Places {
 
     pub fn tile(
         &self,
-        z: u8,
-        x: u32,
-        y: u32,
+        (z, x, y): (u8, u32, u32),
         tags: &[String],
         days: &Days,
         verified: bool,
+        updated: bool,
     ) -> Option<Arc<Tile>> {
         if z > 18 || x >= 1 << z || y >= 1 << z {
             return None;
@@ -476,7 +482,7 @@ impl Places {
         tags.sort_unstable();
         tags.dedup();
         tags.truncate(5);
-        let key = (z, x, y, tags, days.clone(), verified);
+        let key = (z, x, y, tags, days.clone(), verified, updated);
         if days.kept()
             && let Some((at, tile)) = self.tiles.lock().unwrap().get(&key)
             && at.elapsed() < self.kept
@@ -558,13 +564,20 @@ impl Places {
             }
         }
         let range = cells(z, x, y);
-        let order = if days.soonest_first() { "" } else { " DESC" };
+        let (first, order) = if updated {
+            ("updated_at", " DESC")
+        } else if days.soonest_first() {
+            ("date", "")
+        } else {
+            ("date", " DESC")
+        };
         let mut latest: Vec<(i64, Pin)> = query_all(
             &database,
             &format!(
-                "SELECT id, page, latitude, longitude, name, picture, date, position, end_date FROM (
+                "SELECT id, page, latitude, longitude, name, picture, date, position, end_date,
+                        updated_at FROM (
                      SELECT places.rowid AS position, places.* FROM {source} LIMIT 1000
-                 ) ORDER BY date{order}, position{order} LIMIT 50"
+                 ) ORDER BY {first}{order}, position{order} LIMIT 50"
             ),
             within(range),
             dated,
@@ -578,17 +591,21 @@ impl Places {
         latest.extend(query_all::<_, Vec<_>>(
             &database,
             &format!(
-                "SELECT id, page, latitude, longitude, name, picture, date, position, end_date FROM (
+                "SELECT id, page, latitude, longitude, name, picture, date, position, end_date,
+                        updated_at FROM (
                      SELECT rowid AS position, * FROM places WHERE true{within_days}
-                     ORDER BY date{order}, rowid{order} LIMIT 5000
+                     ORDER BY {first}{order}, rowid{order} LIMIT 5000
                  ) WHERE cell >= ?1 AND cell < ?2{tagged}
-                 ORDER BY date{order}, position{order} LIMIT 50"
+                 ORDER BY {first}{order}, position{order} LIMIT 50"
             ),
             within(range),
             dated,
             "read places",
         ));
         latest.sort_by(|first, second| {
+            if updated {
+                return (second.1.updated_at, second.0).cmp(&(first.1.updated_at, first.0));
+            }
             let newest = (&second.1.date, second.0).cmp(&(&first.1.date, first.0));
             if days.soonest_first() {
                 newest.reverse()
@@ -681,7 +698,7 @@ impl Places {
                  SELECT json_group_array(tag) FROM (
                      SELECT tag FROM place_tags WHERE place = places.id ORDER BY position
                  )
-             ), end_date, spots FROM places
+             ), end_date, spots, updated_at FROM places
              WHERE page = ?1 ORDER BY date IS NULL, date DESC, rowid DESC",
             [page],
             |row| {
@@ -694,6 +711,7 @@ impl Places {
                     end_date: row.get(9)?,
                     text: row.get(5)?,
                     picture: row.get(7)?,
+                    updated_at: row.get(11)?,
                 })
                 .unwrap();
                 place.pop();
@@ -757,8 +775,8 @@ impl Places {
             .execute(
                 "INSERT INTO places
                  (id, page, latitude, longitude, name, date, text, links, cell, picture, end_date, spots,
-                  verified)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12,
+                  updated_at, verified)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13,
                          coalesce((SELECT verified FROM accounts WHERE page_id = ?2), 0))",
                 params![
                     id,
@@ -772,7 +790,8 @@ impl Places {
                     cell,
                     details.picture,
                     details.end_date,
-                    serde_json::to_string(&details.spots).unwrap()
+                    serde_json::to_string(&details.spots).unwrap(),
+                    now()
                 ],
             )
             .map_err(not_saved)?;
@@ -789,7 +808,7 @@ impl Places {
         let changed = transaction
             .execute(
                 "UPDATE places SET latitude = ?3, longitude = ?4, name = ?5, date = ?6, text = ?7,
-                 links = ?8, cell = ?9, picture = ?10, end_date = ?11, spots = ?12
+                 links = ?8, cell = ?9, picture = ?10, end_date = ?11, spots = ?12, updated_at = ?13
                  WHERE page = ?1 AND id = ?2",
                 params![
                     page,
@@ -803,7 +822,8 @@ impl Places {
                     cell,
                     details.picture,
                     details.end_date,
-                    serde_json::to_string(&details.spots).unwrap()
+                    serde_json::to_string(&details.spots).unwrap(),
+                    now()
                 ],
             )
             .map_err(not_saved)?;

@@ -106,7 +106,7 @@ export function spotGroups(
   };
 }
 
-export type Place = PlaceDetails & { id: string };
+export type Place = PlaceDetails & { id: string; updatedAt?: number };
 
 const placesPath = (page: string, rest = "") =>
   `/account/pages/${encodeURIComponent(page)}/places${rest}`;
@@ -167,6 +167,15 @@ export const pickedVerified = (search: string) =>
 const verifiedPairs = (verified: boolean): [string, string][] =>
   verified ? [["verified", "true"]] : [];
 
+export const pickedUpdated = (search: string) =>
+  new URLSearchParams(search).get("sort") === "updated";
+
+const updatedPairs = (updated: boolean): [string, string][] =>
+  updated ? [["sort", "updated"]] : [];
+
+export const recentlyUpdated = <T extends { updatedAt?: number }>(places: T[]) =>
+  [...places].sort((first, second) => (second.updatedAt ?? 0) - (first.updatedAt ?? 0));
+
 export type Days = { from?: string; to?: string; after?: string };
 
 export type When =
@@ -219,7 +228,7 @@ const tagPairs = (tags: string[]) => tags.map((tag): [string, string] => ["tag",
 
 export const tagSearch = (tags: string[]) => searchOf(tagPairs(tags));
 
-export const filterSearch = (tags: string[], when: When, verified = false) =>
+export const filterSearch = (tags: string[], when: When, verified = false, updated = false) =>
   searchOf([
     ...tagPairs(tags),
     ...(when.kind === "dates"
@@ -233,6 +242,7 @@ export const filterSearch = (tags: string[], when: When, verified = false) =>
         ? []
         : ([["when", when.kind]] satisfies [string, string][])),
     ...verifiedPairs(verified),
+    ...updatedPairs(updated),
   ]);
 
 export type MapView = { zoom: number; latitude: number; longitude: number };
@@ -293,13 +303,14 @@ export function markedPlace(own: boolean, mark: string): MarkedPlace | null {
   }
 }
 
-export const tileSearch = (tags: string[], days: Days, verified = false) =>
+export const tileSearch = (tags: string[], days: Days, verified = false, updated = false) =>
   searchOf([
     ...tagPairs(tags),
     ["from", days.from],
     ["to", days.to],
     ["after", days.after],
     ...verifiedPairs(verified),
+    ...updatedPairs(updated),
   ]);
 
 export const soonestFirst = (days: Days) => days.after !== undefined;
@@ -329,6 +340,7 @@ export type SharedPlace = {
   date?: string;
   endDate?: string;
   picture?: string;
+  updatedAt?: number;
 };
 
 export type TileEntry =
@@ -382,13 +394,19 @@ export const findStreamers = async (start: string) =>
     )
   ).streamers;
 
-export const placeTile = ({ z, x, y }: Tile, tags: string[], days: Days, verified = false) =>
+export const placeTile = (
+  { z, x, y }: Tile,
+  tags: string[],
+  days: Days,
+  verified = false,
+  updated = false,
+) =>
   call<{
     places: TileEntry[];
     latest?: SharedPlace[];
     tags?: TagCount[];
     streamers?: Streamers;
-  }>(`/places/tiles/${z}/${x}/${y}${tileSearch(tags, days, verified)}`);
+  }>(`/places/tiles/${z}/${x}/${y}${tileSearch(tags, days, verified, updated)}`);
 
 export const placesIn = <T extends { latitude: number; longitude: number }>(
   view: View,
@@ -403,12 +421,14 @@ export const placesIn = <T extends { latitude: number; longitude: number }>(
       place.latitude <= view.north,
   );
 
-export const latestIn = (view: View, places: SharedPlace[], days: Days = {}) =>
+export const latestIn = (view: View, places: SharedPlace[], days: Days = {}, updated = false) =>
   placesIn(view, places)
     .sort((first, second) =>
-      soonestFirst(days)
-        ? (first.date ?? "").localeCompare(second.date ?? "")
-        : (second.date ?? "").localeCompare(first.date ?? ""),
+      updated
+        ? (second.updatedAt ?? 0) - (first.updatedAt ?? 0)
+        : soonestFirst(days)
+          ? (first.date ?? "").localeCompare(second.date ?? "")
+          : (second.date ?? "").localeCompare(first.date ?? ""),
     )
     .slice(0, 50);
 

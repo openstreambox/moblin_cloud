@@ -13,6 +13,8 @@ import {
   filterSearch,
   inDays,
   isDay,
+  recentlyUpdated,
+  pickedUpdated,
   pickedVerified,
   pickedWhen,
   planned,
@@ -476,6 +478,28 @@ describe("latestIn", () => {
     ]);
   });
 
+  it("is the most recently updated first when asked, those without a time last", () => {
+    const places = [
+      { ...place("Solna", 59.36, 18, "2024-03-01"), updatedAt: 300 },
+      place("Old", 59.3, 18.1, "2026-01-01"),
+      { ...place("Stockholm", 59.33, 18.07, "2025-06-01"), updatedAt: 100 },
+      { ...place("Uppsala", 59.86, 17.64, "2023-07-01"), updatedAt: 200 },
+    ];
+    expect(
+      names(latestIn({ west: -180, south: -85, east: 180, north: 85 }, places, {}, true)),
+    ).toEqual(["Solna", "Uppsala", "Stockholm", "Old"]);
+    expect(
+      names(
+        latestIn(
+          { west: -180, south: -85, east: 180, north: 85 },
+          places,
+          { after: "2020-01-01" },
+          true,
+        ),
+      ),
+    ).toEqual(["Solna", "Uppsala", "Stockholm", "Old"]);
+  });
+
   it("is at most 50 places", () => {
     const places = Array.from({ length: 60 }, (_, index) => place(`Place ${index}`, 0, 0));
     expect(latestIn({ west: -1, south: -1, east: 1, north: 1 }, places)).toHaveLength(50);
@@ -678,6 +702,17 @@ describe("the days filter", () => {
     expect(pickedVerified("")).toBe(false);
   });
 
+  it("keeps the recently updated order in the address", () => {
+    expect(filterSearch(["food"], { kind: "all" }, true, true)).toBe(
+      "?tag=food&when=all&verified=true&sort=updated",
+    );
+    expect(filterSearch([], { kind: "visited" }, false, true)).toBe("?sort=updated");
+    expect(filterSearch([], { kind: "visited" })).toBe("");
+    expect(pickedUpdated("?tag=food&sort=updated")).toBe(true);
+    expect(pickedUpdated("?sort=date")).toBe(false);
+    expect(pickedUpdated("")).toBe(false);
+  });
+
   it.each([
     ["?map=12.5/59.3293/18.0686", { zoom: 12.5, latitude: 59.3293, longitude: 18.0686 }],
     ["?tag=food&map=2/-33.86/151.2", { zoom: 2, latitude: -33.86, longitude: 151.2 }],
@@ -756,6 +791,27 @@ describe("the days filter", () => {
     expect(tileSearch([], { from: "2025-06-01", to: "2025-06-30" })).toBe(
       "?from=2025-06-01&to=2025-06-30",
     );
+    expect(tileSearch(["food"], { to: "2026-12-10" }, true, true)).toBe(
+      "?tag=food&to=2026-12-10&verified=true&sort=updated",
+    );
+  });
+
+  it("sorts a streamer's places by when they were updated, keeping the order of ties", () => {
+    const places = [
+      { name: "Old" },
+      { name: "Second", updatedAt: 200 },
+      { name: "Older" },
+      { name: "First", updatedAt: 100 },
+      { name: "Third", updatedAt: 300 },
+    ];
+    expect(recentlyUpdated(places).map((place) => place.name)).toEqual([
+      "Third",
+      "Second",
+      "First",
+      "Old",
+      "Older",
+    ]);
+    expect(places[0].name).toBe("Old");
   });
 
   const trip = { date: "2025-01-15", endDate: "2025-01-20" };

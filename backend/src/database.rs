@@ -8,6 +8,7 @@ use log::warn;
 use rusqlite::{Connection, OpenFlags, OptionalExtension, Params, Row, params};
 
 use crate::accounts::{free_handle, reserved_handle, valid_handle};
+use crate::deliveries::now;
 use crate::places::{cell, first_image};
 
 pub struct Database {
@@ -278,6 +279,22 @@ fn migrate(connection: &Connection) -> rusqlite::Result<()> {
              WHERE page IN (SELECT page_id FROM accounts WHERE verified);",
         )?;
     }
+    let updated = connection
+        .query_row(
+            "SELECT 1 FROM pragma_table_info('places') WHERE name = 'updated_at'",
+            [],
+            |_| Ok(()),
+        )
+        .optional()?;
+    if updated.is_none() {
+        connection.execute_batch(
+            "ALTER TABLE places ADD COLUMN updated_at INTEGER NOT NULL DEFAULT 0;",
+        )?;
+        connection.execute(
+            "UPDATE places SET updated_at = ?1 - ((SELECT max(rowid) FROM places) - rowid)",
+            [now()],
+        )?;
+    }
     let unplaced: Vec<(String, f64, f64)> = connection
         .prepare("SELECT id, latitude, longitude FROM places WHERE cell IS NULL")?
         .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
@@ -297,6 +314,7 @@ fn migrate(connection: &Connection) -> rusqlite::Result<()> {
          CREATE INDEX IF NOT EXISTS places_verified_cell
              ON places (cell, latitude, longitude, date, end_date) WHERE verified = 1;
          CREATE INDEX IF NOT EXISTS places_date ON places (date);
+         CREATE INDEX IF NOT EXISTS places_updated ON places (updated_at);
          CREATE INDEX IF NOT EXISTS places_date_cell ON places (date, cell);
          CREATE INDEX IF NOT EXISTS place_tags_tag_cell ON place_tags (tag, cell, place);
          CREATE INDEX IF NOT EXISTS place_tags_cell ON place_tags (cell, tag);",
@@ -430,7 +448,8 @@ impl Database {
                      picture TEXT,
                      end_date TEXT,
                      verified INTEGER NOT NULL DEFAULT 0,
-                     spots TEXT NOT NULL DEFAULT '[]'
+                     spots TEXT NOT NULL DEFAULT '[]',
+                     updated_at INTEGER NOT NULL DEFAULT 0
                  );
                  CREATE INDEX IF NOT EXISTS places_page ON places (page);
                  CREATE TABLE IF NOT EXISTS place_tags (

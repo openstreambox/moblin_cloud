@@ -28,7 +28,12 @@ async fn post(
 async fn places(address: &str, page_id: &str) -> Value {
     let (status, body) = get_json(address, &format!("/pages/{page_id}/places")).await;
     assert_eq!(status, StatusCode::OK);
-    body["places"].clone()
+    let mut places = body["places"].clone();
+    for place in places.as_array_mut().unwrap() {
+        let updated = place.as_object_mut().unwrap().remove("updatedAt").unwrap();
+        assert!(updated.is_u64());
+    }
+    places
 }
 
 fn stockholm() -> Value {
@@ -274,8 +279,10 @@ async fn every_streamers_places_are_in_the_tiles_with_each_tiles_latest() {
         .unwrap();
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(response.headers()["cache-control"], "public, max-age=600");
+    let body = response.json::<Value>().await.unwrap();
+    assert!(body["latest"][0]["updatedAt"].is_u64());
     assert_eq!(
-        response.json::<Value>().await.unwrap(),
+        body,
         json!({"places": [{
             "id": stockholm["id"],
             "page": page_id,
@@ -291,7 +298,8 @@ async fn every_streamers_places_are_in_the_tiles_with_each_tiles_latest() {
             "name": "Stockholm",
             "date": "2025-06-01",
             "endDate": "2025-06-03",
-            "picture": "https://example.com/square.jpg"
+            "picture": "https://example.com/square.jpg",
+            "updatedAt": body["latest"][0]["updatedAt"]
         }], "tags": [
             {"tag": "midsummer", "count": 1},
             {"tag": "old town", "count": 1}
@@ -379,6 +387,36 @@ async fn every_streamers_places_are_in_the_tiles_with_each_tiles_latest() {
             }
         })
     );
+}
+
+#[tokio::test]
+async fn a_tiles_latest_places_can_be_the_most_recently_updated_first() {
+    let (address, api) = start_api(None).await;
+    let (session, _, page_id) = streamer(&api);
+    let path = format!("{page_id}/places");
+    for (name, date) in [("New", "2025-06-01"), ("Old", "2020-06-01")] {
+        post(
+            &address,
+            Some(&session),
+            &path,
+            &json!({"latitude": 59.33, "longitude": 18.07, "name": name, "date": date}),
+        )
+        .await;
+    }
+    let latest = |tile: &Value| -> Vec<String> {
+        tile["latest"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|place| place["name"].as_str().unwrap().to_string())
+            .collect()
+    };
+    let (_, by_date) = get_json(&address, "/places/tiles/0/0/0").await;
+    assert_eq!(latest(&by_date), ["New", "Old"]);
+    let (status, by_updated) = get_json(&address, "/places/tiles/0/0/0?sort=updated").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(latest(&by_updated), ["Old", "New"]);
+    assert_eq!(by_updated["places"], by_date["places"]);
 }
 
 #[tokio::test]

@@ -982,7 +982,7 @@ fn a_tile_only_has_the_places_of_verified_accounts_when_asked_for() {
     places.add("q", place("Later", "2031-03-01", &[])).unwrap();
     let found = |tags: &[&str], days: Days| {
         let tags: Vec<String> = tags.iter().map(|tag| tag.to_string()).collect();
-        let world = places.tile(0, 0, 0, &tags, &days, true).unwrap();
+        let world = places.tile((0, 0, 0), &tags, &days, true, false).unwrap();
         let count: u32 = world
             .places
             .iter()
@@ -1018,7 +1018,7 @@ fn a_tile_only_has_the_places_of_verified_accounts_when_asked_for() {
     assert_eq!(found(&[], after("2026-01-01")), (1, names(&["Soon"])));
     assert_eq!(
         places
-            .tile(0, 0, 0, &[], &all(), false)
+            .tile((0, 0, 0), &[], &all(), false, false)
             .unwrap()
             .latest
             .len(),

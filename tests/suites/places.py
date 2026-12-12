@@ -1,4 +1,5 @@
 import math
+import time
 
 import requests
 
@@ -32,10 +33,16 @@ INVALID = "A place needs a name of at most 100 characters, its links must start 
 
 
 class PlacesTestCase(TestCase):
-    def places(self, page_id: str) -> list:
+    def listed(self, page_id: str) -> list:
         response = requests.get(f"{self.backend.url}/pages/{page_id}/places", timeout=10)
         response.raise_for_status()
         places: list = response.json()["places"]
+        return places
+
+    def places(self, page_id: str) -> list:
+        places = self.listed(page_id)
+        for place in places:
+            self.assert_true(isinstance(place.pop("updatedAt"), int))
         return places
 
     def has_map(self, page_id: str) -> bool:
@@ -259,6 +266,38 @@ class PlacesShared(PlacesTestCase):
         )
 
 
+class PlacesUpdated(PlacesTestCase):
+    """Keep when each place was last saved, through restarts, and list a tile's places most recently updated first when asked."""
+
+    def run(self):
+        streamer = self.sign_in("mapupdated")
+        page_id = streamer.page_id()
+        qaanaaq = {"latitude": 77.47, "longitude": -69.23}
+        saved = {}
+        for name, date in [["Late", "2025-06-01"], ["Early", "2019-01-01"], ["Middle", "2022-01-01"]]:
+            saved[name] = streamer.add_place(page_id, {**qaanaaq, "name": name, "date": date})
+
+        def updated() -> dict:
+            return {place["name"]: place["updatedAt"] for place in self.listed(page_id)}
+
+        def latest(**sort: str) -> list:
+            return [place["name"] for place in self.read_tile(12, 77.47, -69.23, **sort)["latest"]]
+
+        before = updated()
+        self.assert_true(before["Late"] <= before["Early"] <= before["Middle"])
+        self.backend.restart()
+        self.assert_equal(updated(), before)
+        self.assert_equal(latest(), ["Late", "Middle", "Early"])
+        self.assert_equal(latest(sort="updated"), ["Middle", "Early", "Late"])
+        self.assert_equal(latest(sort="updated", to="2023-01-01"), ["Middle", "Early"])
+        time.sleep(1)
+        early = saved["Early"]
+        streamer.update_place(page_id, early["id"], {k: v for k, v in early.items() if k != "id"})
+        self.assert_true(updated()["Early"] > before["Middle"])
+        self.assert_equal(latest(sort="updated", to="2024-01-01"), ["Early", "Middle"])
+        streamer.delete_account()
+
+
 class PlacesDays(PlacesTestCase):
     """Show only the places of the days asked for in a tile, up to a day for the visited ones and after a day for the planned ones, soonest first."""
 
@@ -450,6 +489,7 @@ def tests(context: Context):
         PlacesInvalid(context),
         PlacesAssistants(context),
         PlacesShared(context),
+        PlacesUpdated(context),
         PlacesDays(context),
         PlacesTags(context),
         PlacesStreamers(context),

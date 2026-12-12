@@ -26,7 +26,9 @@ export default function TravelsSearch(props: {
   when: When;
   planned: boolean;
   verified: boolean;
+  updated: boolean;
   onVerified: (verified: boolean) => void;
+  onUpdated: (updated: boolean) => void;
   onTag: (tag: string) => void;
   onWhen: (when: When) => void;
   onVisit: (event: MouseEvent & { currentTarget: HTMLAnchorElement }, page: string) => boolean;
@@ -111,6 +113,21 @@ export default function TravelsSearch(props: {
             {t("Verified")}
           </button>
         </Show>
+        <div class="relative w-fit max-w-full">
+          <select
+            aria-label={t("Order")}
+            value={props.updated ? "updated" : "date"}
+            class="h-10 max-w-full cursor-pointer appearance-none rounded-full border-[1.5px] border-line bg-well pr-10 pl-4 text-base text-ink focus:border-leaf focus:outline-none"
+            onChange={(event) => props.onUpdated(event.currentTarget.value === "updated")}
+          >
+            <option value="date">{t("By date")}</option>
+            <option value="updated">{t("Recently updated")}</option>
+          </select>
+          <Icon
+            name="chevron-down"
+            class="pointer-events-none absolute top-1/2 right-4 size-4 -translate-y-1/2 text-muted"
+          />
+        </div>
       </PlaceDays>
       <Show when={searchable()}>
         <label class="flex h-10 items-center gap-2 rounded-full border-[1.5px] border-line bg-well px-3 text-muted focus-within:border-leaf">
@@ -133,7 +150,7 @@ export default function TravelsSearch(props: {
             {(person) => (
               <li {...accentAttributes(person().accent)}>
                 <a
-                  href={`${person().path}${filterSearch(props.picked, props.when, props.verified)}`}
+                  href={`${person().path}${filterSearch(props.picked, props.when, props.verified, props.updated)}`}
                   class="flex items-center gap-3 rounded-2xl px-2 py-1.5 transition-colors hover:bg-ghost"
                   onClick={(event) => {
                     if (props.onVisit(event, person().page)) {
