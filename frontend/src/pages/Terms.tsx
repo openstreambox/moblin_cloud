@@ -110,7 +110,7 @@ const sections = (): { title: string; body: JSX.Element[] }[] => [
       </>,
       <>
         Don't share ads, violence, sexual content or anything else that is hateful, harassing or
-        illegal. Moblin may remove such material, pages and accounts.
+        illegal. Moblin may remove such material, pages and associated accounts.
       </>,
     ],
   },
