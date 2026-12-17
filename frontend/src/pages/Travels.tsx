@@ -147,6 +147,7 @@ export default function Travels() {
       setPins([]);
     },
     onFail: () => setFailed(true),
+    listed: true,
   });
   const { owners, streamers } = shared;
   const resolved = new Set<string>();
